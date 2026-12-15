@@ -338,8 +338,8 @@ sphere.draw();
 shader.end();
 ```
 
-`of.run` opens an OpenGL 2.1 context with the fixed-function renderer. Thus a
-shader is GLSL 1.20 (`#version 120`), and it reads the geometry of oF through
+By default, `of.run` opens an OpenGL 2.1 context with the fixed-function
+renderer. Thus a shader is GLSL 1.20 (`#version 120`), and it reads the geometry of oF through
 the built-ins: `gl_Vertex`, `gl_Normal`, `gl_Color` and
 `gl_ModelViewProjectionMatrix`.
 
@@ -348,6 +348,52 @@ The uniform setters take `Vec2`, `Vec3`, `Vec4`, `Mat3`, `Mat4` and
 `GlmVec*`, as the bulk calls of `Mesh` do. Set a uniform between `begin` and
 `end`. A uniform that the program does not use is ignored. The texture uniforms
 are not bound yet.
+
+## Pixels, images and textures
+
+`of.Pixels` is `ofPixels`: an image in memory, with 8 bits for each channel.
+`of.ShortPixels` has 16 bits and `of.FloatPixels` has floats. `of.Texture` is
+`ofTexture`: an image on the GPU. `of.loadImage` loads a file into any of them,
+and `of.saveImage` saves pixels to a file:
+
+```zig
+of.disableArbTex(); // before the texture is allocated
+self.tex.init(); // in setup; deinit in exit
+if (!of.loadImage(&self.tex, "sky.png", .{})) return; // from bin/data
+
+var pix: of.Pixels = .init();
+defer pix.deinit();
+self.tex.readToPixels(&pix);
+pix.setColor(0, 0, of.Color.red);
+self.tex.loadPixels(&pix);
+_ = of.saveImage(&pix, "out.png", .{});
+```
+
+By default, oF makes a `GL_TEXTURE_RECTANGLE`, which a shader samples in pixels
+through a `sampler2DRect`. After `of.disableArbTex()`, it makes a
+`GL_TEXTURE_2D`, which a shader samples from 0 to 1 through a `sampler2D`. Only
+a `GL_TEXTURE_2D` can repeat or have mipmaps.
+
+`of.saveImage` returns `true` when it writes a file, even if the format cannot
+hold the pixels. Use `.png` or `.tiff` for 16-bit pixels, and `.tiff` for
+floats. The comment on the function has the full list.
+
+## Your own OpenGL calls
+
+`of.getProcAddress` finds an OpenGL function, so it can fill the table of a
+binding such as [zigglgen](https://github.com/castholm/zigglgen). Call it in
+`setup` or later. `getTextureData` has the OpenGL name of a texture:
+
+```zig
+if (!gl_procs.init(of.getProcAddress)) return;
+gl.makeProcTableCurrent(&gl_procs);
+
+const data = self.tex.getTextureData();
+gl.BindTexture(@intCast(data.textureTarget), data.textureID);
+```
+
+`of.setCursorMode(.disabled)` hides the cursor and keeps it in the window, for a
+mouse-look camera. `of.glfw` has the GLFW functions below it.
 
 ## Models: the ofxAssimpModelLoader addon
 
@@ -484,6 +530,11 @@ the methods of those types, and its free functions:
 | `node.zig`, `camera.zig`, `primitives.zig`, `mesh.zig`, `light.zig`, `graphics3d.zig` | `ofNode`, `ofCamera` and `ofEasyCam`, the six `of3dPrimitives.h` shapes, `ofMesh`, `ofLight` and the lighting switches, and the immediate-mode solids of `of3dGraphics.h`. |
 | `material.zig` | `ofMaterial`: the Phong colors and shininess, the PBR scalars, and the custom uniforms. |
 | `shader.zig` | `ofShader`: compiling and linking a GLSL program, and setting its uniforms and attributes. |
+| `texture.zig` | `ofTexture`: allocation, upload, reading back, drawing, filters, wrapping and mipmaps. Also the switches for texture coordinates. |
+| `pixels.zig` | `ofPixels`, `ofShortPixels` and `ofFloatPixels`. |
+| `image.zig` | `ofLoadImage` and `ofSaveImage`, for files and for buffers. |
+| `buffer.zig` | `ofBuffer`: the bytes that a file or an image is loaded from. |
+| `glfw.zig` | The cursor mode, `getProcAddress`, and the GLFW functions that they need. |
 | `events.zig` | The event-argument types and the key, modifier and mouse-button constants. |
 | `of.zig` | Re-exports everything flat, and is the root the glue scan starts from. |
 
@@ -586,12 +637,14 @@ That is where oF looks on Windows.
 - **Coverage.** The app lifecycle and events, the 2D drawing calls in
   `ofGraphics.h`, the 3D ones in `of3dGraphics.h` and `of3dUtils.h`, `ofNode`,
   `ofCamera`, `ofEasyCam`, the six `of3dPrimitives.h` shapes, `ofMesh`,
-  `ofLight`, `ofMaterial`, `ofShader`, `ofTexture`, `ofBuffer`, TrueType text,
-  colors, `ofRectangle`, the math helpers, `std::string`, and the
-  ofxAssimpModelLoader addon. The sound, video, image and pixel classes are
-  not bound, nor is the programmable renderer: `of.run` always opens an
-  OpenGL 2.1 context. To add any other oF function, write one `Signature`. The glue
-  reports an error if that signature is incorrect.
+  `ofLight`, `ofMaterial`, `ofShader`, `ofTexture`, `ofPixels`, loading and
+  saving images, `ofBuffer`, TrueType text, colors, `ofRectangle`, the math
+  helpers, `std::string`, and the ofxAssimpModelLoader addon. The sound and
+  video classes are not bound, nor are `ofImage`, `ofFbo` and
+  `ofBufferObject`. To add any other oF function, write one `Signature`. The
+  glue reports an error if that signature is incorrect.
+- **Planar pixels.** `Pixels` refuses the planar YUV formats, because oF 0.12.1
+  allocates too little memory for them.
 - **Paths.** A `std::filesystem::path` is built from a fixed buffer, so a name
   longer than 512 UTF-16 code units (Windows) or 512 bytes (macOS) does not
   load. See `string.Path`.
@@ -615,6 +668,10 @@ That is all. The glue scan reads public signatures at module level, and inside
 each type that it finds. Thus the signature of a member stays on its type, and
 the glue forces the definition of a header-only function with no further
 listing.
+
+In an app, the same types are in `of.cpp`, so an app can bind a function that
+this package does not have. The glue scan does not see a signature in an app:
+it neither checks the signature nor emits a header-only function.
 
 To print the real layout of a class, run this command on a probe that includes
 `ofMain.h`:

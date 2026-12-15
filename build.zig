@@ -217,10 +217,19 @@ fn configureOf(
     // fact they claim, against the real headers. Compiling it here gives it
     // the include paths added above and the same flags as the rest of the oF
     // build: the facts it checks are only the facts that will be linked if it
-    // sees the same declarations. The glue needs no flags of its own -- it
-    // carries what it needs in its own source. It is C++ on every platform:
-    // what the core's Objective-C++ adds on macOS is in no class it binds.
-    lib_mod.addCSourceFile(.{ .file = glue, .flags = cxx_flags, .language = .cpp });
+    // sees the same declarations. It is C++ on every platform: what the
+    // core's Objective-C++ adds on macOS is in no class it binds.
+    //
+    // It needs one flag of its own. When clang optimizes for the MSVC ABI, it
+    // calls the base class's destructor in place of a derived one that adds
+    // nothing, and never emits the derived one. The bindings call that by
+    // name (`run` destroys an `ofGLWindowSettings`), so a release build would
+    // not link. macOS does not need the flag, and it changes nothing there.
+    const glue_flags = std.mem.concat(b.allocator, []const u8, &.{
+        cxx_flags,
+        &.{ "-Xclang", "-mno-constructor-aliases" },
+    }) catch @panic("OOM");
+    lib_mod.addCSourceFile(.{ .file = glue, .flags = glue_flags, .language = .cpp });
 }
 
 /// The compile and link lines of oF's own `openframeworksLib.vcxproj` and

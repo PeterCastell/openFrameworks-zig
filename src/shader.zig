@@ -28,8 +28,8 @@
 //!
 //! A uniform is set on the program that is in use, so set it between
 //! `begin` and `end`. A name the program does not declare (or one the GLSL
-//! compiler optimized out) is ignored. Textures are not bound in this
-//! package yet, so `setUniformTexture` is not either.
+//! compiler optimized out) is ignored. `setUniformTexture` is not bound
+//! yet.
 const cpp = @import("cpp_bindgen");
 /// The MSVC ABI and STL (Windows), or else Itanium with libc++ (macOS):
 /// the opaque storage sizes below differ between them.

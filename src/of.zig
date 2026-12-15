@@ -21,7 +21,15 @@
 //! oF headers. Nothing here declares how that build works.
 
 const std = @import("std");
-const cpp = @import("cpp_bindgen");
+/// cpp-bindgen itself, for binding an oF function this package does not
+/// have: `cpp.Signature`, and the `Ref`, `Kind` and `ClassAbi` that describe
+/// its arguments. `bind` is below.
+///
+/// ```zig
+/// const sig: of.cpp.Signature = .{ .name = "ofLogToFile", .args = &.{ of.cpp.Ref(*const of.string.Path), bool } };
+/// of.bind(sig)(&path, true);
+/// ```
+pub const cpp = @import("cpp_bindgen");
 /// What `build.zig` was asked to build: the addons, one flag each.
 const options = @import("of_options");
 
@@ -35,14 +43,17 @@ pub const camera = @import("camera.zig");
 pub const color = @import("color.zig");
 pub const events = @import("events.zig");
 pub const font = @import("font.zig");
+pub const glfw = @import("glfw.zig");
 pub const graphics = @import("graphics.zig");
 pub const graphics3d = @import("graphics3d.zig");
+pub const image = @import("image.zig");
 pub const light = @import("light.zig");
 pub const material = @import("material.zig");
 pub const math = @import("math.zig");
 pub const matrix = @import("matrix.zig");
 pub const mesh = @import("mesh.zig");
 pub const node = @import("node.zig");
+pub const pixels = @import("pixels.zig");
 pub const primitives = @import("primitives.zig");
 pub const rectangle = @import("rectangle.zig");
 pub const shader = @import("shader.zig");
@@ -122,7 +133,20 @@ pub const ShaderStage = shader.Stage;
 pub const GeometryPrimitive = shader.GeometryPrimitive;
 pub const GridOptions = graphics3d.GridOptions;
 pub const Texture = texture.Texture;
+pub const TextureData = texture.TextureData;
 pub const BaseDraws = texture.BaseDraws;
+pub const Pixels = pixels.Pixels;
+pub const ShortPixels = pixels.ShortPixels;
+pub const FloatPixels = pixels.FloatPixels;
+pub const PixelFormat = pixels.PixelFormat;
+pub const ImageType = pixels.ImageType;
+pub const InterpolationMethod = pixels.InterpolationMethod;
+pub const ImageLoadSettings = image.ImageLoadSettings;
+pub const ImageSaveOptions = image.ImageSaveOptions;
+pub const ImageSaveBufferOptions = image.ImageSaveBufferOptions;
+pub const ImageQuality = image.ImageQuality;
+pub const ImageFormat = image.ImageFormat;
+pub const CursorMode = glfw.CursorMode;
 pub const Buffer = buffer.Buffer;
 pub const BlendMode = graphics.BlendMode;
 pub const LoopType = graphics.LoopType;
@@ -150,6 +174,8 @@ pub const toggleFullscreen = app.toggleFullscreen;
 pub const getWindowMode = app.getWindowMode;
 pub const hideCursor = app.hideCursor;
 pub const showCursor = app.showCursor;
+pub const setCursorMode = glfw.setCursorMode;
+pub const getProcAddress = glfw.getProcAddress;
 pub const setEscapeQuitsApp = app.setEscapeQuitsApp;
 pub const setFrameRate = app.setFrameRate;
 pub const getFrameRate = app.getFrameRate;
@@ -249,6 +275,22 @@ pub const isVFlipped = graphics.isVFlipped;
 pub const setupScreen = graphics.setupScreen;
 pub const setupScreenPerspective = graphics.setupScreenPerspective;
 pub const setupScreenOrtho = graphics.setupScreenOrtho;
+
+// Images and textures.
+pub const loadImage = image.loadImage;
+pub const loadImageFlipped = image.loadImageFlipped;
+pub const loadImageBuffer = image.loadImageBuffer;
+pub const saveImage = image.saveImage;
+pub const saveImageBuffer = image.saveImageBuffer;
+pub const getUsingArbTex = texture.getUsingArbTex;
+pub const enableArbTex = texture.enableArbTex;
+pub const disableArbTex = texture.disableArbTex;
+pub const getUsingNormalizedTexCoords = texture.getUsingNormalizedTexCoords;
+pub const enableNormalizedTexCoords = texture.enableNormalizedTexCoords;
+pub const disableNormalizedTexCoords = texture.disableNormalizedTexCoords;
+pub const isTextureEdgeHackEnabled = texture.isTextureEdgeHackEnabled;
+pub const enableTextureEdgeHack = texture.enableTextureEdgeHack;
+pub const disableTextureEdgeHack = texture.disableTextureEdgeHack;
 
 // 3D drawing.
 pub const drawAxis = graphics3d.drawAxis;

@@ -216,6 +216,207 @@ test "buffer, path and texture handles" {
     try std.testing.expectEqual(0, tex.baseDraws().getWidth()); // the same call, through ofBaseDraws's vtable
 }
 
+/// A 5 by 3 image whose every channel differs, in any of the pixel types.
+fn testImage(comptime P: type, comptime T: type, channels: usize) P {
+    var p: P = .init();
+    p.allocate(5, 3, channels);
+    for (p.getData(), 0..) |*v, i| v.* = if (T == f32) @as(f32, @floatFromInt(i)) / 100 else @intCast(i * 3);
+    return p;
+}
+
+test "pixels: filling, reading and the formats" {
+    var p: of.Pixels = .init();
+    defer p.deinit();
+    try std.testing.expect(!p.isAllocated());
+    try std.testing.expectEqual(0, p.getData().len);
+
+    p.setFromPixels(&.{ 1, 2, 3, 4, 5, 6 }, 2, 1, 3);
+    try std.testing.expect(p.isAllocated());
+    try std.testing.expectEqual(2, p.getWidth());
+    try std.testing.expectEqual(1, p.getHeight());
+    try std.testing.expectEqual(of.PixelFormat.rgb, p.getPixelFormat());
+    try std.testing.expectEqual(of.ImageType.color, p.getImageType());
+    try std.testing.expectEqual(6, p.getTotalBytes());
+    try std.testing.expectEqual(of.Color.rgb(4, 5, 6), p.getColor(1, 0));
+    try std.testing.expectEqual(p.getColor(1, 0), p.getColorAt(p.getPixelIndex(1, 0)));
+
+    p.swapRgb();
+    try std.testing.expectEqual(of.PixelFormat.bgr, p.getPixelFormat());
+    try std.testing.expectEqualSlices(u8, &.{ 3, 2, 1, 6, 5, 4 }, p.getDataConst());
+    p.swapRgb();
+    p.setImageType(.color_alpha);
+    try std.testing.expectEqualSlices(u8, &.{ 1, 2, 3, 255, 4, 5, 6, 255 }, p.getDataConst());
+    p.setChannelValue(3, 9);
+    p.setColor(0, 0, of.Color.rgba(7, 7, 7, 8));
+    try std.testing.expectEqualSlices(u8, &.{ 7, 7, 7, 8, 4, 5, 6, 9 }, p.getDataConst());
+    p.set(200);
+    try std.testing.expectEqualSlices(u8, &@as([8]u8, @splat(200)), p.getDataConst());
+
+    // Rows 4 bytes apart, the last without its padding.
+    p.setFromAlignedPixels(&.{ 1, 2, 3, 0, 4, 5, 6 }, 1, 2, 3, 4);
+    try std.testing.expectEqualSlices(u8, &.{ 1, 2, 3, 4, 5, 6 }, p.getDataConst());
+
+    // oF's own memory for a planar format is a third short: why the
+    // wrappers refuse one, except over memory of the caller's.
+    of.bind(of.Pixels.allocate_format_sig)(&p, 4, 4, .nv12);
+    try std.testing.expectEqual(24, p.getTotalBytes());
+    try std.testing.expectEqual(16, p.size());
+
+    var mine = [_]u8{ 1, 2, 3, 4 };
+    p.setFromExternalPixels(&mine, 2, 2, 1);
+    p.setColorAll(of.Color.white);
+    try std.testing.expectEqualSlices(u8, &@as([4]u8, @splat(255)), &mine);
+    p.clear();
+    try std.testing.expect(!p.isAllocated());
+}
+
+test "pixels: editing, in every channel type" {
+    inline for (.{ .{ of.Pixels, u8 }, .{ of.ShortPixels, u16 }, .{ of.FloatPixels, f32 } }) |t| {
+        const P, const T = t;
+        errdefer std.debug.print("{s}\n", .{@typeName(T)});
+        var src = testImage(P, T, 3);
+        defer src.deinit();
+        var dst: P = .init();
+        defer dst.deinit();
+
+        // An odd width, which oF's own `mirrorTo` gets wrong, in types
+        // whose rows it cuts short.
+        for ([_][2]bool{ .{ true, false }, .{ false, true }, .{ true, true } }) |flip| {
+            src.mirrorTo(&dst, flip[0], flip[1]);
+            for (0..3) |y| for (0..5) |x| try std.testing.expectEqual(
+                src.getColor(if (flip[1]) 4 - x else x, if (flip[0]) 2 - y else y),
+                dst.getColor(x, y),
+            );
+        }
+
+        src.rotate90To(&dst, 1);
+        try std.testing.expectEqual(3, dst.getWidth());
+        try std.testing.expectEqual(5, dst.getHeight());
+        try std.testing.expectEqual(src.getColor(0, 0), dst.getColor(2, 0));
+        dst.rotate90(-1);
+        try std.testing.expectEqualSlices(T, src.getDataConst(), dst.getDataConst());
+
+        src.cropTo(&dst, 1, 1, 2, 2);
+        try std.testing.expectEqual(12, dst.size());
+        try std.testing.expectEqual(src.getColor(2, 2), dst.getColor(1, 1));
+
+        // oF's own `pasteInto` writes past the end of the wider types.
+        var sheet: P = .initCopy(&src);
+        defer sheet.deinit();
+        sheet.set(0);
+        try std.testing.expect(dst.pasteInto(&sheet, 3, 1));
+        try std.testing.expectEqual(dst.getColor(1, 1), sheet.getColor(4, 2));
+        try std.testing.expectEqual(dst.getColor(0, 0), sheet.getColor(3, 1));
+        try std.testing.expectEqual(0, sheet.getColor(2, 1).r);
+        try std.testing.expect(!dst.pasteInto(&sheet, 4, 1));
+
+        try std.testing.expect(src.resize(10, 6, .nearest_neighbor));
+        try std.testing.expectEqual(180, src.size());
+        try std.testing.expectEqual(src.getColor(1, 1), src.getColor(2, 2));
+        try std.testing.expect(!src.resize(5, 3, .bilinear));
+        try std.testing.expectEqual(10, src.getWidth());
+    }
+}
+
+test "images: to a buffer and back, and to a file and back" {
+    var src = testImage(of.Pixels, u8, 4);
+    defer src.deinit();
+    var buf = of.Buffer.initEmpty();
+    defer buf.deinit();
+    var back: of.Pixels = .init();
+    defer back.deinit();
+
+    try std.testing.expect(of.saveImageBuffer(&src, &buf, .{}));
+    try std.testing.expectEqualStrings("\x89PNG", buf.slice()[0..4]);
+    try std.testing.expect(of.loadImageBuffer(&back, &buf, .{}));
+    try std.testing.expectEqual(of.PixelFormat.rgba, back.getPixelFormat());
+    try std.testing.expectEqualSlices(u8, src.getDataConst(), back.getDataConst());
+
+    try std.testing.expect(of.saveImageBuffer(&src, &buf, .{ .format = .jpeg, .quality = .worst }));
+    try std.testing.expectEqualStrings("\xff\xd8\xff", buf.slice()[0..3]);
+
+    // Floats, through a format that holds them.
+    var floats = testImage(of.FloatPixels, f32, 3);
+    defer floats.deinit();
+    var floats_back: of.FloatPixels = .init();
+    defer floats_back.deinit();
+    try std.testing.expect(of.saveImageBuffer(&floats, &buf, .{ .format = .tiff }));
+    try std.testing.expect(of.loadImageBuffer(&floats_back, &buf, .{}));
+    try std.testing.expectEqualSlices(f32, floats.getDataConst(), floats_back.getDataConst());
+    var shorts = testImage(of.ShortPixels, u16, 3);
+    defer shorts.deinit();
+    var shorts_back: of.ShortPixels = .init();
+    defer shorts_back.deinit();
+    try std.testing.expect(of.saveImageBuffer(&shorts, &buf, .{}));
+    try std.testing.expect(of.loadImageBuffer(&shorts_back, &buf, .{}));
+    try std.testing.expectEqualSlices(u16, shorts.getDataConst(), shorts_back.getDataConst());
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [of.string.Path.max_units]u8 = undefined;
+    const dir = path_buf[0..try tmp.dir.realPath(std.testing.io, &path_buf)];
+    const file = try std.fmt.allocPrint(std.testing.allocator, "{s}{c}pixels.png", .{ dir, std.fs.path.sep });
+    defer std.testing.allocator.free(file);
+    back.clear();
+    try std.testing.expect(of.saveImage(&src, file, .{}));
+    try std.testing.expect(of.loadImage(&back, file, .{}));
+    try std.testing.expectEqualSlices(u8, src.getDataConst(), back.getDataConst());
+}
+
+test "texture: the switches, and a handle with no GL texture" {
+    try std.testing.expect(of.getUsingArbTex());
+    of.disableArbTex();
+    try std.testing.expect(!of.getUsingArbTex());
+    of.enableArbTex();
+    of.enableNormalizedTexCoords();
+    try std.testing.expect(of.getUsingNormalizedTexCoords());
+    of.disableNormalizedTexCoords();
+    of.disableTextureEdgeHack();
+    try std.testing.expect(!of.isTextureEdgeHackEnabled());
+    of.enableTextureEdgeHack();
+
+    var tex: of.Texture = undefined;
+    tex.init();
+    defer tex.deinit();
+    // Both getters log an error here, since nothing is allocated.
+    const data = tex.getTextureData();
+    try std.testing.expectEqual(0, data.textureID);
+    try std.testing.expectEqual(@as(i32, of.texture.gl_texture_rectangle), data.textureTarget);
+    try std.testing.expectEqual(@as(i32, of.texture.gl_clamp_to_edge), tex.getTextureDataConst().wrapModeVertical);
+    try std.testing.expect(!tex.hasMipmap());
+    tex.enableMipmap();
+    try std.testing.expectEqual(@as(i32, of.texture.gl_linear_mipmap_linear), data.minFilter);
+    tex.setCompression(.arb);
+    try std.testing.expectEqual(of.texture.TexCompression.arb, data.compressionType);
+
+    tex.setTextureMatrix(.scaling(.{ 2, 3, 1 }));
+    try std.testing.expect(tex.isUsingTextureMatrix());
+    try std.testing.expectEqual(of.Mat4.scaling(.{ 2, 3, 1 }), tex.getTextureMatrix());
+    tex.disableTextureMatrix();
+    try std.testing.expectEqual(of.Mat4.identity, tex.getTextureMatrix());
+
+    var mask: of.Texture = undefined;
+    mask.init();
+    defer mask.deinit();
+    try std.testing.expectEqual(null, tex.getAlphaMask());
+    tex.setAlphaMask(&mask);
+    try std.testing.expect(tex.getAlphaMask() != null);
+    tex.disableAlphaMask();
+    try std.testing.expectEqual(null, tex.getAlphaMask());
+}
+
+test "glfw links, and has no window here" {
+    // The glue does not see an `extern fn`, so name every one.
+    inline for (comptime std.meta.declarations(of.glfw)) |name| {
+        if (@typeInfo(@TypeOf(@field(of.glfw, name))) == .@"fn") std.mem.doNotOptimizeAway(&@field(of.glfw, name));
+    }
+    try std.testing.expectEqual(null, of.glfw.glfwGetCurrentContext());
+    of.setCursorMode(.disabled);
+    // What zigglgen's ProcTable asks of a loader.
+    const proc: ?*align(@alignOf(fn () callconv(.c) void)) const anyopaque = of.getProcAddress("glClear");
+    try std.testing.expectEqual(null, proc);
+}
+
 test "assimp: a loader with no model" {
     if (!options.assimp) return error.SkipZigTest;
     const assimp = of.assimp;
@@ -254,7 +455,7 @@ test "assimp: a loader with no model" {
     try std.testing.expectEqual(assimp.TextureType.normals, t.getTextureType());
     try std.testing.expect(!t.getTextureRef().isAllocated());
 
-    try std.testing.expectEqual(@as(i32, 0x800008), @intFromEnum(assimp.LoadFlags.steps(.{ .triangulate = true, .flip_uvs = true })));
+    try std.testing.expectEqual(@as(i32, 0x800008), @backingInt(assimp.LoadFlags.steps(.{ .triangulate = true, .flip_uvs = true })));
 }
 
 // layouts against the real vtables
